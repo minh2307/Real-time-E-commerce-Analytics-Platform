@@ -1,3 +1,5 @@
+import os
+import sys
 import requests
 import psycopg2
 import uuid
@@ -9,7 +11,7 @@ from datetime import datetime, timezone
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-API_URL = "http://localhost:8080"
+API_URL = os.environ.get("API_URL", "http://localhost:8080")
 
 def main():
     email = f"e2e_{uuid.uuid4()}@example.com"
@@ -85,8 +87,12 @@ def main():
     })
     print("Order Response:", order_resp.status_code, order_resp.text)
     order_resp.raise_for_status()
-    order_id = order_resp.json()["id"]
-    total_amount = order_resp.json()["totalAmount"]
+    order_data = order_resp.json()
+    order_id = order_data.get("id")
+    if not order_id:
+        logger.error(f"Order creation response did not contain an id: {order_data}")
+        sys.exit(1)
+    total_amount = order_data.get("totalAmount")
 
     # 7. Pay for Order
     logger.info("Paying for Order...")
@@ -99,7 +105,23 @@ def main():
     })
     pay_resp.raise_for_status()
 
-    logger.info("Successfully generated app traffic!")
+    # 8. Export Order Artifact & Identification Token
+    artifact_file = os.environ.get("E2E_ARTIFACT_FILE")
+    if artifact_file:
+        os.makedirs(os.path.dirname(os.path.abspath(artifact_file)), exist_ok=True)
+        with open(artifact_file, "w", encoding="utf-8") as f:
+            json.dump({
+                "order_id": order_id,
+                "email": email,
+                "category_id": category_id,
+                "product_id": product_id,
+                "total_amount": total_amount,
+                "created_at": datetime.now(timezone.utc).isoformat()
+            }, f, indent=2)
+        logger.info(f"E2E order artifact saved to {artifact_file}")
+
+    print(f"E2E_ORDER_ID={order_id}")
+    logger.info(f"Successfully generated app traffic for order {order_id}!")
 
 if __name__ == "__main__":
     main()
