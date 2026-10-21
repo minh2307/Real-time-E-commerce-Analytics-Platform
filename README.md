@@ -127,8 +127,10 @@ The repository includes automated tests across backend, data pipeline, and orche
 # Alternatively from repository root:
 # ./data-pipeline/.venv-de/bin/pytest data-pipeline/tests/ -c data-pipeline/pytest.ini
 
-# 3. Airflow DAG Definition Validation (from repository root)
-AIRFLOW_HOME=$(pwd)/data-pipeline/airflow_home ./data-pipeline/.venv-de/bin/python -c "from airflow.models import DagBag; bag = DagBag('data-pipeline/dags', include_examples=False); assert len(bag.import_errors) == 0; print('Airflow DAG loaded: 0 import errors,', len(bag.dags['ecommerce_local_e2e'].tasks), 'tasks')"
+# 3. Airflow DAG & CLI Validation (from repository root)
+AIRFLOW_HOME=$(pwd)/data-pipeline/airflow_home ./data-pipeline/.venv-de/bin/airflow dags list
+AIRFLOW_HOME=$(pwd)/data-pipeline/airflow_home ./data-pipeline/.venv-de/bin/airflow dags list-import-errors
+AIRFLOW_HOME=$(pwd)/data-pipeline/airflow_home ./data-pipeline/.venv-de/bin/airflow tasks list ecommerce_local_e2e
 
 # 4. Full Local E2E Execution (from repository root)
 ./scripts/run_e2e_local.sh
@@ -141,10 +143,11 @@ The project enforces rigorous data and software engineering quality gates:
 - **Data Quality:** Validation script asserts mathematical constraints (`SUM(payments) == GMV` for completed transactions, exact 1 row per order in `fact_orders`, zero fact multiplication).
 - **Event Deduplication:** The Silver layer deduplicates events using `event_id` to prevent duplicate event records from propagating into downstream analytics.
 - **Deterministic Data Verification:** Local E2E script verifies that the newly generated `order_id` is present in the DuckDB Gold fact tables.
+- **Orchestration & CLI Validation:** Airflow CLI commands (`airflow dags list`, `airflow tasks list`) and DagBag checks execute with 0 import errors and 7 active tasks against the local metadata store.
 
 ## ⚠️ Known Limitations (MVP Scope)
 
-- **Local Airflow SQLite Metadata:** Running Airflow CLI commands (`airflow dags list`) in the local virtual environment may encounter a schema mismatch (`dag.root_dag_id`) if the local `airflow_home/airflow.db` SQLite database was initialized with an earlier Airflow schema. This is an environment-specific SQLite issue resolvable with `airflow db migrate` or resetting `airflow.db`; the DAG definition ([`ecommerce_local_e2e.py`](data-pipeline/dags/ecommerce_local_e2e.py)) parses cleanly with 0 import errors via `DagBag`.
+- **Local Airflow SQLite Metadata Scope:** For local development, Airflow is configured with SQLite metadata and SequentialExecutor. While CLI inspection (`airflow dags list`, `airflow tasks list`) and DAG loading execute cleanly under the aligned 2.9.2 schema, full concurrent scheduling, task parallelization, and production backends require migrating metadata to an external PostgreSQL instance with Local/CeleryExecutor.
 - **Local Infrastructure Scope:** Infrastructure runs via local Docker Compose without cloud managed services (AWS EMR, MSK, MWAA).
 - **Metrics/Observability:** Prometheus/Grafana dashboards for real-time streaming metrics remain a future enhancement.
 

@@ -212,7 +212,7 @@ TASK 07–12 were implemented during project execution but were not fully repres
 
 *Important:* Outbox was implemented BEFORE the remaining business domains. This is an intentional implementation-order deviation rather than pretending the old phase ordering was followed exactly.
 
-## 16. Extended Implementation Milestones (Tasks 13-21)
+## 16. Extended Implementation Milestones (Tasks 13-22)
 
 ### Backend Phase A — User & Authentication
 **TASK 13 — User & Authentication**
@@ -343,3 +343,33 @@ Verification Commands:
 - Pipeline tests: `(cd data-pipeline && ./.venv-de/bin/pytest tests/)` (or from repo root: `./data-pipeline/.venv-de/bin/pytest data-pipeline/tests/ -c data-pipeline/pytest.ini`)
 - Backend tests: `(cd backend && ./gradlew test)`
 - Full Local E2E: `E2E_API_PORT=18080 ./scripts/run_e2e_local.sh`
+
+### Local Orchestration & Airflow CLI Phase
+**TASK 22 — Fix Local Airflow Metadata & CLI Reliability**
+Scope includes:
+- Diagnosed root cause of Airflow CLI failure (`sqlite3.OperationalError: no such column: dag.root_dag_id` and `KeyError: 'execution_date'` during migration): previous SQLite database was initialized with Airflow 3.0 dev schema (alembic version `d2f4e1b3c5a7`, subdag `root_dag_id` removed, `execution_date` dropped, and incompatible tables).
+- Non-destructive metadata preservation: validated and archived incompatible database to timestamped backups (`data-pipeline/airflow_home/airflow.db.20261021_140854.bak` and `data-pipeline/airflow_home/airflow.db.incompatible_v3_preserved.*.db`).
+- Configured Airflow environment: updated `data-pipeline/airflow_home/airflow.cfg` with canonical `dags_folder` (`data-pipeline/dags`) and disabled example DAGs (`load_examples = False`).
+- Re-initialized metadata store: ran `airflow db migrate` under Airflow 2.9.2, establishing schema revision `686269002441` with complete support for `dag.root_dag_id` and `execution_date`.
+- Full CLI validation: confirmed `airflow dags list`, `airflow dags list-import-errors`, and `airflow tasks list ecommerce_local_e2e` operate deterministically with 0 import errors and 7 active pipeline tasks.
+
+Acceptance Criteria:
+- Airflow CLI commands (`dags list`, `dags list-import-errors`, `tasks list`) must execute without schema errors.
+- `ecommerce_local_e2e` must appear in DAG listings with 0 import errors.
+- Active DAG must maintain exactly 7 tasks.
+- Existing data pipeline test suite must pass cleanly.
+
+Observed Verification Results:
+- `airflow db migrate`: Successfully initialized metadata store to revision `686269002441`.
+- `airflow dags list`: Returned `ecommerce_local_e2e` with owner `data-engineer`.
+- `airflow dags list-import-errors`: Returned `No data found` (0 import errors).
+- `airflow tasks list ecommerce_local_e2e`: Confirmed 7 tasks: `check_infrastructure`, `produce_events`, `bronze_ingestion`, `silver_transformation`, `gold_transformation`, `duckdb_validation`, `resource_profiling`.
+- DagBag programmatic verification: Confirmed 0 import errors and 7 tasks.
+- Pytest suite: 37/37 tests passed in 28.84s (`data-pipeline/.venv-de`).
+
+Verification Commands:
+- Airflow DB migration: `AIRFLOW_HOME=$(pwd)/data-pipeline/airflow_home ./data-pipeline/.venv-de/bin/airflow db migrate`
+- Airflow DAG list: `AIRFLOW_HOME=$(pwd)/data-pipeline/airflow_home ./data-pipeline/.venv-de/bin/airflow dags list`
+- Airflow import error check: `AIRFLOW_HOME=$(pwd)/data-pipeline/airflow_home ./data-pipeline/.venv-de/bin/airflow dags list-import-errors`
+- Airflow task list: `AIRFLOW_HOME=$(pwd)/data-pipeline/airflow_home ./data-pipeline/.venv-de/bin/airflow tasks list ecommerce_local_e2e`
+- Pipeline test suite: `(cd data-pipeline && ./.venv-de/bin/pytest tests/)`
