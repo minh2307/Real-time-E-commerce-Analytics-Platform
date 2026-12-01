@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 
 import altair as alt
+import pandas as pd
 import streamlit as st
 
 # Ensure data-pipeline root is importable regardless of working directory.
@@ -146,11 +147,10 @@ def _render_kpis(snapshot: DashboardSnapshot) -> None:
     dq_passed = sum(1 for c in snapshot.dq_checks if c.passed)
     dq_total = len(snapshot.dq_checks)
 
-    quarantine_rows = 0
-    if not snapshot.lakehouse_layers.empty:
-        q_match = snapshot.lakehouse_layers[snapshot.lakehouse_layers["Layer"] == "Quarantine"]
-        if not q_match.empty:
-            quarantine_rows = int(q_match.iloc[0]["Rows"])
+    quarantine_rows = next(
+        (int(row["Rows"]) for row in snapshot.lakehouse_layers if row["Layer"] == "Quarantine"),
+        0,
+    )
 
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Total GMV (Paid Only)", f"${gmv:,.2f}", f"AOV ${kpis['avg_order_value']:,.2f}")
@@ -169,10 +169,10 @@ def _render_charts(snapshot: DashboardSnapshot) -> None:
 
     with left:
         st.subheader("Daily GMV & Order Volume")
-        if snapshot.daily_gmv.empty:
+        if not snapshot.daily_gmv:
             st.info("No Gold `fact_orders` records found yet.")
         else:
-            df_daily = snapshot.daily_gmv.copy()
+            df_daily = pd.DataFrame(snapshot.daily_gmv)
             df_daily["date_str"] = df_daily["date"].astype(str)
 
             base = alt.Chart(df_daily).encode(
@@ -196,10 +196,10 @@ def _render_charts(snapshot: DashboardSnapshot) -> None:
 
     with right:
         st.subheader("Payment Attempts vs. GMV Isolation")
-        if snapshot.payment_analytics.empty:
+        if not snapshot.payment_analytics:
             st.info("No Gold `fact_payments` records found yet.")
         else:
-            df_pay = snapshot.payment_analytics.copy()
+            df_pay = pd.DataFrame(snapshot.payment_analytics)
             pay_chart = (
                 alt.Chart(df_pay)
                 .mark_bar(cornerRadiusTopRight=5, cornerRadiusBottomRight=5, size=28)
@@ -240,7 +240,7 @@ def _render_medallion_and_dq(snapshot: DashboardSnapshot) -> None:
 
     with left:
         st.subheader("Medallion Lakehouse Inventory")
-        st.dataframe(snapshot.lakehouse_layers, hide_index=True, width="stretch", height=388)
+        st.dataframe(pd.DataFrame(snapshot.lakehouse_layers), hide_index=True, width="stretch", height=388)
 
     with right:
         st.subheader("Automated Data Quality Gate")
@@ -272,10 +272,10 @@ def _render_detail_tabs(snapshot: DashboardSnapshot) -> None:
     )
 
     with tab_orders:
-        if snapshot.recent_orders.empty:
+        if not snapshot.recent_orders:
             st.info("No order facts available.")
         else:
-            df_orders = snapshot.recent_orders.copy()
+            df_orders = pd.DataFrame(snapshot.recent_orders)
             df_orders["order_date"] = df_orders["order_date"].astype(str)
             st.dataframe(
                 df_orders.rename(
@@ -297,22 +297,22 @@ def _render_detail_tabs(snapshot: DashboardSnapshot) -> None:
         p_col, c_col = st.columns(2)
         with p_col:
             st.markdown("**Product Revenue**")
-            if snapshot.product_revenue.empty:
+            if not snapshot.product_revenue:
                 st.info("No paid product items yet.")
             else:
-                st.dataframe(snapshot.product_revenue, hide_index=True, width="stretch")
+                st.dataframe(pd.DataFrame(snapshot.product_revenue), hide_index=True, width="stretch")
         with c_col:
             st.markdown("**Category Revenue**")
-            if snapshot.category_revenue.empty:
+            if not snapshot.category_revenue:
                 st.info("No paid category items yet.")
             else:
-                st.dataframe(snapshot.category_revenue, hide_index=True, width="stretch")
+                st.dataframe(pd.DataFrame(snapshot.category_revenue), hide_index=True, width="stretch")
 
     with tab_customers:
-        if snapshot.customer_analytics.empty:
+        if not snapshot.customer_analytics:
             st.info("No customer analytics rows yet.")
         else:
-            st.dataframe(snapshot.customer_analytics, hide_index=True, width="stretch")
+            st.dataframe(pd.DataFrame(snapshot.customer_analytics), hide_index=True, width="stretch")
 
 
 def main() -> None:

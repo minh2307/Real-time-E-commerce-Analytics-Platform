@@ -1,12 +1,11 @@
 from dataclasses import dataclass
 import os
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 import urllib.error
 import urllib.request
 
 import duckdb
-import pandas as pd
 import pyarrow.parquet as pq
 
 from analytics import queries
@@ -35,14 +34,14 @@ class DashboardSnapshot:
     """Immutable snapshot of Gold analytics, Lakehouse metrics, and DQ checks."""
 
     kpis: Dict[str, float]
-    daily_gmv: pd.DataFrame
-    product_revenue: pd.DataFrame
-    category_revenue: pd.DataFrame
-    payment_analytics: pd.DataFrame
-    customer_analytics: pd.DataFrame
-    product_views: pd.DataFrame
-    recent_orders: pd.DataFrame
-    lakehouse_layers: pd.DataFrame
+    daily_gmv: List[Dict[str, Any]]
+    product_revenue: List[Dict[str, Any]]
+    category_revenue: List[Dict[str, Any]]
+    payment_analytics: List[Dict[str, Any]]
+    customer_analytics: List[Dict[str, Any]]
+    product_views: List[Dict[str, Any]]
+    recent_orders: List[Dict[str, Any]]
+    lakehouse_layers: List[Dict[str, Any]]
     dq_checks: List[DataQualityCheck]
     registered_tables: List[str]
 
@@ -89,11 +88,19 @@ def _count_parquet_files_and_rows(directory: Path) -> Tuple[int, int]:
     return len(parquet_files), total_rows
 
 
-def _query_df(conn: duckdb.DuckDBPyConnection, query_fn, required_tables: set[str], registered: set[str]) -> pd.DataFrame:
+def _relation_to_records(rel: duckdb.DuckDBPyRelation) -> List[Dict[str, Any]]:
+    """Converts a DuckDB relation into a list of column-keyed dicts without pandas."""
+    columns = [desc[0] for desc in rel.description]
+    return [dict(zip(columns, row)) for row in rel.fetchall()]
+
+
+def _query_records(
+    conn: duckdb.DuckDBPyConnection, query_fn, required_tables: set[str], registered: set[str]
+) -> List[Dict[str, Any]]:
     """Runs an analytics query only when all required Gold views exist."""
     if not required_tables.issubset(registered):
-        return pd.DataFrame()
-    return query_fn(conn).df()
+        return []
+    return _relation_to_records(query_fn(conn))
 
 
 def _evaluate_dq_checks(conn: duckdb.DuckDBPyConnection, registered: set[str]) -> List[DataQualityCheck]:
@@ -181,9 +188,9 @@ def _evaluate_dq_checks(conn: duckdb.DuckDBPyConnection, registered: set[str]) -
 
 def _build_lakehouse_inventory(
     conn: duckdb.DuckDBPyConnection, base_dir: Path, gold_dir: Path, registered: set[str]
-) -> pd.DataFrame:
+) -> List[Dict[str, Any]]:
     """Collects file counts and row counts across Bronze, Silver, Quarantine, and Gold."""
-    rows = []
+    rows: List[Dict[str, Any]] = []
     for layer_name, subdir in [
         ("Bronze", "bronze"),
         ("Silver", "silver"),
@@ -223,7 +230,7 @@ def _build_lakehouse_inventory(
                 "Rows": row_count,
             }
         )
-    return pd.DataFrame(rows)
+    return rows
 
 
 def load_dashboard_snapshot(data_dir: Optional[os.PathLike | str] = None) -> DashboardSnapshot:
@@ -239,14 +246,14 @@ def load_dashboard_snapshot(data_dir: Optional[os.PathLike | str] = None) -> Das
         registered_list = sorted(row[0] for row in conn.execute("SHOW TABLES").fetchall())
         registered = set(registered_list)
 
-        kpis_df = _query_df(
+        kpis_rows = _query_records(
             conn,
             queries.get_kpis,
             {"fact_orders", "fact_order_items", "fact_product_views"},
             registered,
         )
-        if not kpis_df.empty:
-            row = kpis_df.iloc[0]
+        if kpis_rows:
+            row = kpis_rows[0]
             total_orders = int(row["total_orders"])
             paid_orders = int(row["paid_orders"])
             gmv = float(row["gmv"])
@@ -266,29 +273,29 @@ def load_dashboard_snapshot(data_dir: Optional[os.PathLike | str] = None) -> Das
             "avg_order_value": (gmv / paid_orders) if paid_orders else 0.0,
         }
 
-        daily_gmv = _query_df(conn, queries.get_daily_gmv, {"fact_orders"}, registered)
-        product_revenue = _query_df(
+        daily_gmv = _query_records(conn, queries.get_daily_gmv, {"fact_orders"}, registered)
+        product_revenue = _query_records(
             conn,
             queries.get_product_revenue,
             {"fact_order_items", "fact_orders", "dim_products"},
             registered,
         )
-        category_revenue = _query_df(
+        category_revenue = _query_records(
             conn,
             queries.get_category_revenue,
             {"fact_order_items", "fact_orders", "dim_products", "dim_categories"},
             registered,
         )
-        payment_analytics = _query_df(
+        payment_analytics = _query_records(
             conn, queries.get_payment_analytics, {"fact_payments"}, registered
         )
-        customer_analytics = _query_df(
+        customer_analytics = _query_records(
             conn,
             queries.get_customer_analytics,
             {"fact_orders", "dim_customers"},
             registered,
         )
-        product_views = _query_df(
+        product_views = _query_records(
             conn,
             queries.get_product_views,
             {"fact_product_views", "dim_products"},
@@ -296,7 +303,7 @@ def load_dashboard_snapshot(data_dir: Optional[os.PathLike | str] = None) -> Das
         )
 
         if {"fact_orders", "dim_customers"}.issubset(registered):
-            recent_orders = conn.execute(
+            recent_rel = conn.sql(
                 """
                 SELECT
                     o.order_id,
@@ -310,9 +317,10 @@ def load_dashboard_snapshot(data_dir: Optional[os.PathLike | str] = None) -> Das
                 ORDER BY o.order_date DESC, o.is_paid DESC, o.order_id ASC
                 LIMIT 25
                 """
-            ).df()
+            )
+            recent_orders = _relation_to_records(recent_rel)
         else:
-            recent_orders = pd.DataFrame()
+            recent_orders = []
 
         dq_checks = _evaluate_dq_checks(conn, registered)
         lakehouse_layers = _build_lakehouse_inventory(conn, base_dir, gold_dir, registered)

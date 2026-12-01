@@ -151,10 +151,10 @@ def test_load_dashboard_snapshot_valid():
         assert snap.kpis["total_product_views"] == 1
         assert len(snap.dq_checks) == 4
         assert all(c.passed for c in snap.dq_checks)
-        assert not snap.recent_orders.empty
+        assert len(snap.recent_orders) == 2
 
-        bronze_row = snap.lakehouse_layers[snap.lakehouse_layers["Layer"] == "Bronze"].iloc[0]
-        quarantine_row = snap.lakehouse_layers[snap.lakehouse_layers["Layer"] == "Quarantine"].iloc[0]
+        bronze_row = next(r for r in snap.lakehouse_layers if r["Layer"] == "Bronze")
+        quarantine_row = next(r for r in snap.lakehouse_layers if r["Layer"] == "Quarantine")
         assert int(bronze_row["Rows"]) == 3
         assert int(quarantine_row["Rows"]) == 0
 
@@ -165,4 +165,4 @@ def test_load_dashboard_snapshot_empty_dir():
         assert snap.kpis["total_orders"] == 0
         assert snap.kpis["gmv"] == 0.0
         assert snap.dq_checks == []
-        assert snap.recent_orders.empty
+        assert snap.recent_orders == []
